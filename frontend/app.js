@@ -211,8 +211,17 @@ function toast(message) {
 async function loadExportHistory() {
   try {
     const data = await request("/api/export/history", { method: "GET" });
-    state.exportHistory = data || [];
+    state.exportHistory = data.recentExports || [];
     renderExportHistory();
+    if (data.isExporting && !state.isExporting) {
+      setExportButtonLoading(true);
+      state.isExporting = true;
+      toast("正在生成，请稍候...");
+      startExportStatusPolling();
+    } else if (!data.isExporting && state.isExporting) {
+      setExportButtonLoading(false);
+      state.isExporting = false;
+    }
   } catch (e) {
     console.warn("加载导出历史失败", e);
   }
@@ -244,9 +253,54 @@ function formatDateTime(isoString) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+let exportStatusPollTimer = null;
+
+function startExportStatusPolling() {
+  if (exportStatusPollTimer) return;
+  exportStatusPollTimer = setInterval(async () => {
+    try {
+      const data = await request("/api/export/history", { method: "GET" });
+      if (!data.isExporting) {
+        stopExportStatusPolling();
+        setExportButtonLoading(false);
+        state.isExporting = false;
+        state.exportHistory = data.recentExports || [];
+        renderExportHistory();
+        toast("导出完成");
+      }
+    } catch (e) {
+      console.warn("轮询导出状态失败", e);
+    }
+  }, 1500);
+}
+
+function stopExportStatusPolling() {
+  if (exportStatusPollTimer) {
+    clearInterval(exportStatusPollTimer);
+    exportStatusPollTimer = null;
+  }
+}
+
+function setExportButtonLoading(isLoading) {
+  const btn = document.getElementById("exportBtn");
+  if (!btn) return;
+  if (isLoading) {
+    btn.disabled = true;
+    btn.dataset.originalText = btn.textContent;
+    btn.textContent = "正在生成...";
+  } else {
+    btn.disabled = false;
+    if (btn.dataset.originalText) {
+      btn.textContent = btn.dataset.originalText;
+    } else {
+      btn.textContent = "导出 CSV";
+    }
+  }
+}
+
 async function exportOrders() {
   if (state.isExporting) {
-    toast("正在生成");
+    toast("正在生成，请稍候...");
     return;
   }
 
@@ -264,11 +318,11 @@ async function exportOrders() {
     return;
   }
 
-  const btn = document.getElementById("exportBtn");
   state.isExporting = true;
-  btn.disabled = true;
-  const originalText = btn.textContent;
-  btn.textContent = "生成中...";
+  setExportButtonLoading(true);
+  stopExportStatusPolling();
+
+  let serverSaysExporting = false;
 
   try {
     const response = await fetch("/api/export/orders", {
@@ -279,11 +333,17 @@ async function exportOrders() {
 
     if (!response.ok) {
       if (response.status === 409) {
-        toast("正在生成");
+        serverSaysExporting = true;
+        toast("正在生成，请稍候...");
+        startExportStatusPolling();
         return;
       }
-      const err = await response.json();
-      throw new Error(err.error || "导出失败");
+      let errMsg = "导出失败";
+      try {
+        const err = await response.json();
+        errMsg = err.error || errMsg;
+      } catch (_) {}
+      throw new Error(errMsg);
     }
 
     const blob = await response.blob();
@@ -300,14 +360,16 @@ async function exportOrders() {
     toast("导出完成");
     await loadExportHistory();
   } catch (e) {
-    if (e.message === "正在生成") {
-      toast("正在生成");
+    if (e.message === "正在生成" || e.message === "正在生成，请稍候...") {
+      toast("正在生成，请稍候...");
     } else {
       toast(e.message || "导出失败");
     }
   } finally {
-    state.isExporting = false;
-    btn.disabled = false;
-    btn.textContent = originalText;
+    if (!serverSaysExporting) {
+      state.isExporting = false;
+      setExportButtonLoading(false);
+      stopExportStatusPolling();
+    }
   }
 }

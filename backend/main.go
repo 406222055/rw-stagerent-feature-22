@@ -751,7 +751,10 @@ func (a *App) handleExportHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	writeJSON(w, a.data.ExportState.RecentExports)
+	writeJSON(w, map[string]interface{}{
+		"isExporting":   a.data.ExportState.IsExporting,
+		"recentExports": a.data.ExportState.RecentExports,
+	})
 }
 
 func (a *App) filterOrdersForExportLocked(startDate, endDate, statusFilter string) []Order {

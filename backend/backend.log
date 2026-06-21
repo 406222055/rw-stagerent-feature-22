@@ -56,3 +56,24 @@
 2026/06/21 16:46:03 frontendDir exists: true
 2026/06/21 16:46:03 stage-rent listening on http://127.0.0.1:3417
 2026/06/21 16:46:03 listen tcp 127.0.0.1:3417: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.
+2026/06/21 17:07:30 baseDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\backend
+2026/06/21 17:07:30 frontendDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\frontend
+2026/06/21 17:07:30 frontendDir exists: true
+2026/06/21 17:07:30 stage-rent listening on http://127.0.0.1:3417
+2026/06/21 17:09:32 baseDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\backend
+2026/06/21 17:09:32 frontendDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\frontend
+2026/06/21 17:09:32 frontendDir exists: true
+2026/06/21 17:09:32 stage-rent listening on http://127.0.0.1:3417
+2026/06/21 17:10:21 baseDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\backend
+2026/06/21 17:10:21 frontendDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\frontend
+2026/06/21 17:10:21 frontendDir exists: true
+2026/06/21 17:10:21 stage-rent listening on http://127.0.0.1:3417
+2026/06/21 17:11:55 baseDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\backend
+2026/06/21 17:11:55 frontendDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\frontend
+2026/06/21 17:11:55 frontendDir exists: true
+2026/06/21 17:11:55 stage-rent listening on http://127.0.0.1:3417
+2026/06/21 17:13:10 baseDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\backend
+2026/06/21 17:13:10 frontendDir: D:\project\work\work-r\rw-stagerent-feature迭代-22\rw-stagerent-feature迭代-22\frontend
+2026/06/21 17:13:10 frontendDir exists: true
+2026/06/21 17:13:10 stage-rent listening on http://127.0.0.1:3417
+2026/06/21 17:13:10 listen tcp 127.0.0.1:3417: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.
