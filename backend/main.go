@@ -80,12 +80,6 @@ type Order struct {
 	UpdatedAt      string          `json:"updatedAt"`
 }
 
-type StoreData struct {
-	NextID    int         `json:"nextId"`
-	Inventory []Equipment `json:"inventory"`
-	Orders    []Order     `json:"orders"`
-}
-
 type App struct {
 	mu       sync.Mutex
 	dataPath string
@@ -132,8 +126,38 @@ type Overview struct {
 	Dashboard Dashboard   `json:"dashboard"`
 }
 
+type ExportRequest struct {
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+	Status    string `json:"status"`
+}
+
+type ExportHistoryEntry struct {
+	ExportedAt  string `json:"exportedAt"`
+	StartDate   string `json:"startDate"`
+	EndDate     string `json:"endDate"`
+	Status      string `json:"status"`
+	RecordCount int    `json:"recordCount"`
+}
+
+type ExportState struct {
+	IsExporting   bool                 `json:"isExporting"`
+	RecentExports []ExportHistoryEntry `json:"recentExports"`
+}
+
+type StoreData struct {
+	NextID      int         `json:"nextId"`
+	Inventory   []Equipment `json:"inventory"`
+	Orders      []Order     `json:"orders"`
+	ExportState ExportState `json:"exportState"`
+}
+
 func main() {
 	initLog()
+	frontendDir := filepath.Join(baseDir, "..", "frontend")
+	log.Printf("baseDir: %s", baseDir)
+	log.Printf("frontendDir: %s", frontendDir)
+	log.Printf("frontendDir exists: %v", dirExists(frontendDir))
 	app, err := NewApp()
 	if err != nil {
 		log.Fatal(err)
@@ -142,12 +166,19 @@ func main() {
 	mux.HandleFunc("/api/overview", app.handleOverview)
 	mux.HandleFunc("/api/orders", app.handleOrders)
 	mux.HandleFunc("/api/orders/", app.handleOrderAction)
-	mux.Handle("/", http.FileServer(http.Dir(filepath.Join(baseDir, "..", "frontend"))))
+	mux.HandleFunc("/api/export/orders", app.handleExportOrders)
+	mux.HandleFunc("/api/export/history", app.handleExportHistory)
+	mux.Handle("/", http.FileServer(http.Dir(frontendDir)))
 	log.Printf("stage-rent listening on http://%s", listenAddr)
 	if err := http.ListenAndServe(listenAddr, mux); err != nil {
 		_ = os.WriteFile("backend-fatal.log", []byte(err.Error()), 0644)
 		log.Fatal(err)
 	}
+}
+
+func dirExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func initLog() {
@@ -159,13 +190,19 @@ func initLog() {
 }
 
 func detectBaseDir() string {
+	wd, err := os.Getwd()
+	if err == nil {
+		if filepath.Base(wd) == "backend" {
+			return wd
+		}
+		backendPath := filepath.Join(wd, "backend")
+		if _, err := os.Stat(backendPath); err == nil {
+			return backendPath
+		}
+	}
 	exePath, err := os.Executable()
 	if err == nil {
 		return filepath.Dir(exePath)
-	}
-	wd, err := os.Getwd()
-	if err == nil {
-		return wd
 	}
 	return "."
 }
@@ -230,6 +267,10 @@ func seedData() StoreData {
 				DamageFee: 900, OverdueFee: 0, CreatedAt: now, UpdatedAt: now,
 				Events: []Event{{At: now, Action: "创建订单", Note: "巡演设备租赁"}, {At: now, Action: "确认出库", Note: "现场已签收"}, {At: now, Action: "归还登记", Note: "1 块 LED 屏模块破损"}},
 			},
+		},
+		ExportState: ExportState{
+			IsExporting:   false,
+			RecentExports: []ExportHistoryEntry{},
 		},
 	}
 }
@@ -633,3 +674,285 @@ func parseAmount(value string) float64 {
 }
 
 var _ = parseAmount
+
+func (a *App) handleExportOrders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "只支持 POST")
+		return
+	}
+	a.mu.Lock()
+	if a.data.ExportState.IsExporting {
+		a.mu.Unlock()
+		writeError(w, http.StatusConflict, "正在生成")
+		return
+	}
+	a.data.ExportState.IsExporting = true
+	if err := a.saveLocked(); err != nil {
+		a.data.ExportState.IsExporting = false
+		a.mu.Unlock()
+		writeError(w, http.StatusInternalServerError, "保存状态失败")
+		return
+	}
+	a.mu.Unlock()
+
+	defer func() {
+		a.mu.Lock()
+		a.data.ExportState.IsExporting = false
+		_ = a.saveLocked()
+		a.mu.Unlock()
+	}()
+
+	var req ExportRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+
+	if _, err := time.Parse("2006-01-02", req.StartDate); err != nil {
+		writeError(w, http.StatusBadRequest, "开始日期格式不正确")
+		return
+	}
+	if _, err := time.Parse("2006-01-02", req.EndDate); err != nil {
+		writeError(w, http.StatusBadRequest, "结束日期格式不正确")
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.recalculateAllLocked()
+
+	filtered := a.filterOrdersForExportLocked(req.StartDate, req.EndDate, req.Status)
+	exportTotal := a.calculateExportTotalLocked(filtered)
+	dashboardTotal := a.calculateDashboardTotalForRangeLocked(req.StartDate, req.EndDate)
+	diffNote := ""
+	if round(exportTotal) != round(dashboardTotal) {
+		diffNote = fmt.Sprintf("差异说明：导出合计 %.2f，统计页应收合计 %.2f，差异 %.2f。原因：统计页仅统计已归还/已结算订单，导出包含所选全部状态订单",
+			exportTotal, dashboardTotal, exportTotal-dashboardTotal)
+	}
+
+	csvContent := a.generateCSVLocked(filtered, diffNote)
+
+	a.addExportHistoryLocked(req, len(filtered))
+	_ = a.saveLocked()
+
+	filename := fmt.Sprintf("订单导出_%s_%s.csv", req.StartDate, req.EndDate)
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8-sig")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+	_, _ = w.Write([]byte("\xEF\xBB\xBF"))
+	_, _ = w.Write([]byte(csvContent))
+}
+
+func (a *App) handleExportHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "只支持 GET")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	writeJSON(w, a.data.ExportState.RecentExports)
+}
+
+func (a *App) filterOrdersForExportLocked(startDate, endDate, statusFilter string) []Order {
+	start, _ := time.Parse("2006-01-02", startDate)
+	end, _ := time.Parse("2006-01-02", endDate)
+	end = end.Add(24 * time.Hour).Add(-time.Second)
+
+	var filtered []Order
+	for _, order := range a.data.Orders {
+		orderStart, _ := time.Parse("2006-01-02", order.StartDate)
+		orderEnd, _ := time.Parse("2006-01-02", order.EndDate)
+
+		if orderEnd.Before(start) || orderStart.After(end) {
+			continue
+		}
+		if statusFilter != "" && string(order.Status) != statusFilter {
+			continue
+		}
+		filtered = append(filtered, order)
+	}
+
+	sort.Slice(filtered, func(i, j int) bool {
+		return filtered[i].ID < filtered[j].ID
+	})
+	return filtered
+}
+
+func (a *App) calculateExportTotalLocked(orders []Order) float64 {
+	total := 0.0
+	for _, order := range orders {
+		total += order.PayableAmount
+	}
+	return round(total)
+}
+
+func (a *App) calculateDashboardTotalForRangeLocked(startDate, endDate string) float64 {
+	start, _ := time.Parse("2006-01-02", startDate)
+	end, _ := time.Parse("2006-01-02", endDate)
+	end = end.Add(24 * time.Hour).Add(-time.Second)
+
+	total := 0.0
+	for _, order := range a.data.Orders {
+		orderStart, _ := time.Parse("2006-01-02", order.StartDate)
+		orderEnd, _ := time.Parse("2006-01-02", order.EndDate)
+
+		if orderEnd.Before(start) || orderStart.After(end) {
+			continue
+		}
+		if order.Status == StatusReturned || order.Status == StatusSettled {
+			total += order.PayableAmount
+		}
+	}
+	return round(total)
+}
+
+func (a *App) generateCSVLocked(orders []Order, diffNote string) string {
+	headers := []string{
+		"订单号", "客户名称", "活动名称", "设备清单",
+		"设备租金", "运输费", "搭建费", "损耗扣款", "逾期费", "优惠减免",
+		"应收金额", "实收金额", "押金", "状态", "结算时间",
+	}
+
+	var rows [][]string
+	rows = append(rows, headers)
+
+	for _, order := range orders {
+		equipList := a.buildEquipmentListLocked(order.Lines)
+
+		rentAmount := 0.0
+		transportFee := order.TransportFee
+		setupFee := order.SetupFee
+		damageFee := order.DamageFee
+		overdueFee := order.OverdueFee
+		discount := -order.Discount
+
+		for _, charge := range order.Charges {
+			switch charge.Label {
+			case "设备租金":
+				rentAmount = charge.Amount
+			}
+		}
+
+		statusText := statusTextMap(order.Status)
+		settlementTime := a.getSettlementTime(order)
+		paidAmount := order.PayableAmount
+
+		row := []string{
+			order.ID,
+			order.ClientName,
+			order.EventName,
+			equipList,
+			fmt.Sprintf("%.2f", rentAmount),
+			fmt.Sprintf("%.2f", transportFee),
+			fmt.Sprintf("%.2f", setupFee),
+			fmt.Sprintf("%.2f", damageFee),
+			fmt.Sprintf("%.2f", overdueFee),
+			fmt.Sprintf("%.2f", discount),
+			fmt.Sprintf("%.2f", order.PayableAmount),
+			fmt.Sprintf("%.2f", paidAmount),
+			fmt.Sprintf("%.2f", order.Deposit),
+			statusText,
+			settlementTime,
+		}
+		rows = append(rows, row)
+	}
+
+	exportTotal := 0.0
+	for _, order := range orders {
+		exportTotal += order.PayableAmount
+	}
+	if len(orders) > 0 {
+		rows = append(rows, []string{})
+		sumRow := make([]string, len(headers))
+		sumRow[0] = "合计"
+		sumRow[10] = fmt.Sprintf("%.2f", round(exportTotal))
+		sumRow[11] = fmt.Sprintf("%.2f", round(exportTotal))
+		rows = append(rows, sumRow)
+	}
+
+	if diffNote != "" {
+		rows = append(rows, []string{})
+		noteRow := make([]string, len(headers))
+		noteRow[0] = diffNote
+		rows = append(rows, noteRow)
+	}
+
+	var csvBuilder strings.Builder
+	for _, row := range rows {
+		for i, cell := range row {
+			if i > 0 {
+				csvBuilder.WriteString(",")
+			}
+			csvBuilder.WriteString(escapeCSV(cell))
+		}
+		csvBuilder.WriteString("\n")
+	}
+
+	return csvBuilder.String()
+}
+
+func (a *App) buildEquipmentListLocked(lines []EquipmentLine) string {
+	var parts []string
+	for _, line := range lines {
+		eq := a.findEquipmentLocked(line.EquipmentID)
+		name := line.EquipmentID
+		if eq != nil {
+			name = eq.Name
+		}
+		parts = append(parts, fmt.Sprintf("%s×%d", name, line.Quantity))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (a *App) getSettlementTime(order Order) string {
+	if order.Status == StatusSettled {
+		for i := len(order.Events) - 1; i >= 0; i-- {
+			if order.Events[i].Action == "完成结算" {
+				return order.Events[i].At
+			}
+		}
+		return order.UpdatedAt
+	}
+	return ""
+}
+
+func (a *App) addExportHistoryLocked(req ExportRequest, recordCount int) {
+	entry := ExportHistoryEntry{
+		ExportedAt:  time.Now().Format(time.RFC3339),
+		StartDate:   req.StartDate,
+		EndDate:     req.EndDate,
+		Status:      req.Status,
+		RecordCount: recordCount,
+	}
+
+	history := a.data.ExportState.RecentExports
+	history = append([]ExportHistoryEntry{entry}, history...)
+	if len(history) > 5 {
+		history = history[:5]
+	}
+	a.data.ExportState.RecentExports = history
+}
+
+func statusTextMap(status OrderStatus) string {
+	switch status {
+	case StatusReserved:
+		return "待出库"
+	case StatusOutbound:
+		return "已出库"
+	case StatusReturned:
+		return "待结算"
+	case StatusSettled:
+		return "已结算"
+	case StatusCanceled:
+		return "已取消"
+	default:
+		return string(status)
+	}
+}
+
+func escapeCSV(s string) string {
+	if strings.ContainsAny(s, ",\"\n\r") {
+		s = strings.ReplaceAll(s, "\"", "\"\"")
+		return "\"" + s + "\""
+	}
+	return s
+}

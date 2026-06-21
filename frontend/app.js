@@ -2,6 +2,8 @@ const state = {
   inventory: [],
   orders: [],
   dashboard: {},
+  isExporting: false,
+  exportHistory: [],
 };
 
 const statusText = {
@@ -20,10 +22,21 @@ document.addEventListener("DOMContentLoaded", () => {
   end.setDate(end.getDate() + 2);
   document.querySelector("[name=startDate]").valueAsDate = start;
   document.querySelector("[name=endDate]").valueAsDate = end;
+
+  const exportStart = new Date();
+  exportStart.setDate(exportStart.getDate() - 30);
+  const exportEnd = new Date();
+  exportEnd.setDate(exportEnd.getDate() + 30);
+  document.getElementById("exportStartDate").valueAsDate = exportStart;
+  document.getElementById("exportEndDate").valueAsDate = exportEnd;
+
   document.getElementById("refreshBtn").addEventListener("click", loadOverview);
   document.getElementById("statusFilter").addEventListener("change", renderOrders);
   document.getElementById("orderForm").addEventListener("submit", createOrder);
+  document.getElementById("exportBtn").addEventListener("click", exportOrders);
+
   loadOverview();
+  loadExportHistory();
 });
 
 async function loadOverview() {
@@ -193,4 +206,108 @@ function toast(message) {
   window.toastTimer = setTimeout(() => {
     box.hidden = true;
   }, 2600);
+}
+
+async function loadExportHistory() {
+  try {
+    const data = await request("/api/export/history", { method: "GET" });
+    state.exportHistory = data || [];
+    renderExportHistory();
+  } catch (e) {
+    console.warn("加载导出历史失败", e);
+  }
+}
+
+function renderExportHistory() {
+  const list = document.getElementById("exportHistoryList");
+  if (!state.exportHistory || state.exportHistory.length === 0) {
+    list.innerHTML = '<li class="empty">暂无导出记录</li>';
+    return;
+  }
+  list.innerHTML = state.exportHistory.map(item => {
+    const statusLabel = item.status ? statusText[item.status] || item.status : "全部状态";
+    const time = formatDateTime(item.exportedAt);
+    return `<li>
+      <div class="history-time">${time}</div>
+      <div class="history-detail">
+        ${item.startDate} 至 ${item.endDate} · ${statusLabel} · ${item.recordCount} 条
+      </div>
+    </li>`;
+  }).join("");
+}
+
+function formatDateTime(isoString) {
+  if (!isoString) return "";
+  const d = new Date(isoString);
+  if (isNaN(d.getTime())) return isoString;
+  const pad = n => n.toString().padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function exportOrders() {
+  if (state.isExporting) {
+    toast("正在生成");
+    return;
+  }
+
+  const startDate = document.getElementById("exportStartDate").value;
+  const endDate = document.getElementById("exportEndDate").value;
+  const status = document.getElementById("exportStatusFilter").value;
+
+  if (!startDate || !endDate) {
+    toast("请选择开始和结束日期");
+    return;
+  }
+
+  if (new Date(startDate) > new Date(endDate)) {
+    toast("开始日期不能晚于结束日期");
+    return;
+  }
+
+  const btn = document.getElementById("exportBtn");
+  state.isExporting = true;
+  btn.disabled = true;
+  const originalText = btn.textContent;
+  btn.textContent = "生成中...";
+
+  try {
+    const response = await fetch("/api/export/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ startDate, endDate, status }),
+    });
+
+    if (!response.ok) {
+      if (response.status === 409) {
+        toast("正在生成");
+        return;
+      }
+      const err = await response.json();
+      throw new Error(err.error || "导出失败");
+    }
+
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const filename = response.headers.get("Content-Disposition")?.match(/filename=(.+)/)?.[1] || `订单导出_${startDate}_${endDate}.csv`;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+
+    toast("导出完成");
+    await loadExportHistory();
+  } catch (e) {
+    if (e.message === "正在生成") {
+      toast("正在生成");
+    } else {
+      toast(e.message || "导出失败");
+    }
+  } finally {
+    state.isExporting = false;
+    btn.disabled = false;
+    btn.textContent = originalText;
+  }
 }

@@ -264,8 +264,64 @@ button {
   max-width: 360px;
 }
 
+.export-section {
+  margin-bottom: 16px;
+}
+
+.export-layout {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 20px;
+  align-items: start;
+}
+
+.export-filters .two {
+  margin-bottom: 0;
+}
+
+.export-history h3 {
+  font-size: 15px;
+  margin-bottom: 10px;
+  color: #43515f;
+}
+
+.history-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.history-list li {
+  background: #f7f9fa;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.history-list li.empty {
+  color: #8a97a3;
+  text-align: center;
+}
+
+.history-time {
+  font-weight: 600;
+  color: #245b6b;
+  margin-bottom: 2px;
+}
+
+.history-detail {
+  color: #60707f;
+  font-size: 12px;
+}
+
+#exportBtn {
+  width: 100%;
+}
+
 @media (max-width: 900px) {
-  .layout, .metrics {
+  .layout, .metrics, .export-layout {
     grid-template-columns: 1fr;
   }
 

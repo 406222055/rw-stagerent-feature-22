@@ -18,6 +18,41 @@
 
     <section class="metrics" id="metrics"></section>
 
+    <section class="export-section panel">
+      <div class="section-head">
+        <h2>订单数据导出</h2>
+      </div>
+      <div class="export-layout">
+        <div class="export-filters">
+          <div class="two">
+            <label>开始日期<input id="exportStartDate" type="date"></label>
+            <label>结束日期<input id="exportEndDate" type="date"></label>
+          </div>
+          <div class="two">
+            <label>订单状态
+              <select id="exportStatusFilter">
+                <option value="">全部状态</option>
+                <option value="reserved">待出库</option>
+                <option value="outbound">已出库</option>
+                <option value="returned">待结算</option>
+                <option value="settled">已结算</option>
+                <option value="canceled">已取消</option>
+              </select>
+            </label>
+            <label>&nbsp;
+              <button id="exportBtn" class="primary" type="button">导出 CSV</button>
+            </label>
+          </div>
+        </div>
+        <div class="export-history">
+          <h3>最近导出记录</h3>
+          <ul id="exportHistoryList" class="history-list">
+            <li class="empty">暂无导出记录</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <section class="layout">
       <form id="orderForm" class="panel">
         <h2>新建租赁订单</h2>
