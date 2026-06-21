@@ -722,12 +722,14 @@ func (a *App) handleExportOrders(w http.ResponseWriter, r *http.Request) {
 	a.recalculateAllLocked()
 
 	filtered := a.filterOrdersForExportLocked(req.StartDate, req.EndDate, req.Status)
-	exportTotal := a.calculateExportTotalLocked(filtered)
-	dashboardTotal := a.calculateDashboardTotalForRangeLocked(req.StartDate, req.EndDate)
-	diffNote := ""
-	if round(exportTotal) != round(dashboardTotal) {
-		diffNote = fmt.Sprintf("差异说明：导出合计 %.2f，统计页应收合计 %.2f，差异 %.2f。原因：统计页仅统计已归还/已结算订单，导出包含所选全部状态订单",
-			exportTotal, dashboardTotal, exportTotal-dashboardTotal)
+
+	var diffNote string
+	if len(filtered) > 0 {
+		exportTotal := a.calculateExportTotalLocked(filtered)
+		dashboardTotal := a.calculateDashboardTotalForRangeLocked(req.StartDate, req.EndDate)
+		if round(exportTotal) != round(dashboardTotal) {
+			diffNote = a.buildDiffNoteLocked(exportTotal, dashboardTotal, req.Status, filtered)
+		}
 	}
 
 	csvContent := a.generateCSVLocked(filtered, diffNote)
@@ -803,6 +805,62 @@ func (a *App) calculateDashboardTotalForRangeLocked(startDate, endDate string) f
 		}
 	}
 	return round(total)
+}
+
+func (a *App) buildDiffNoteLocked(exportTotal, dashboardTotal float64, statusFilter string, filtered []Order) string {
+	inDashboardStatusCount := 0
+	outDashboardStatusCount := 0
+	outDashboardTotal := 0.0
+	inDashboardTotal := 0.0
+
+	for _, order := range filtered {
+		if order.Status == StatusReturned || order.Status == StatusSettled {
+			inDashboardStatusCount++
+			inDashboardTotal += order.PayableAmount
+		} else {
+			outDashboardStatusCount++
+			outDashboardTotal += order.PayableAmount
+		}
+	}
+
+	baseNote := fmt.Sprintf("差异说明：导出合计 %.2f，统计页同时间范围应收合计 %.2f，差异 %.2f。",
+		exportTotal, dashboardTotal, round(exportTotal-dashboardTotal))
+
+	if statusFilter == "" {
+		baseNote += fmt.Sprintf("统计页口径：仅统计待结算/已结算订单（共 %d 单，合计 %.2f）。", inDashboardStatusCount, round(inDashboardTotal))
+		if outDashboardStatusCount > 0 {
+			outStatuses := a.collectNonDashboardStatuses(filtered)
+			baseNote += fmt.Sprintf("导出额外包含 %d 单非统计口径订单（%s），合计 %.2f。",
+				outDashboardStatusCount, outStatuses, round(outDashboardTotal))
+		}
+	} else {
+		statusLabel := statusTextMap(OrderStatus(statusFilter))
+		if statusFilter == string(StatusReturned) || statusFilter == string(StatusSettled) {
+			baseNote += fmt.Sprintf("统计页口径：仅统计待结算/已结算订单。当前已筛选为「%s」状态（%d 单，合计 %.2f）。",
+				statusLabel, len(filtered), round(exportTotal))
+		} else {
+			baseNote += fmt.Sprintf("统计页口径：仅统计待结算/已结算订单。当前筛选为「%s」状态（%d 单，合计 %.2f），不在统计页应收口径内。",
+				statusLabel, len(filtered), round(exportTotal))
+		}
+	}
+
+	return baseNote
+}
+
+func (a *App) collectNonDashboardStatuses(orders []Order) string {
+	statusSet := make(map[string]int)
+	for _, order := range orders {
+		if order.Status != StatusReturned && order.Status != StatusSettled {
+			label := statusTextMap(order.Status)
+			statusSet[label]++
+		}
+	}
+	parts := []string{}
+	for label, count := range statusSet {
+		parts = append(parts, fmt.Sprintf("%s %d 单", label, count))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "、")
 }
 
 func (a *App) generateCSVLocked(orders []Order, diffNote string) string {
